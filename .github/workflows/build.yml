@@ -1,0 +1,54 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+
+      - name: Install Zig
+        run: python -m pip install ziglang==0.17.1
+
+      - name: Build
+        shell: pwsh
+        run: |
+          ./build.ps1
+          foreach ($name in 'PathsParser.exe') {
+            $hash = (Get-FileHash "build/$name" -Algorithm SHA256).Hash.ToLower()
+            "$hash  $name" | Add-Content build/SHA256.txt
+            "$name SHA256: ``$hash``" | Add-Content $env:GITHUB_STEP_SUMMARY
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: PathsParser
+          path: |
+            build/PathsParser.exe
+            build/SHA256.txt
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME build/PathsParser.exe build/SHA256.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title "PathsParser $env:GITHUB_REF_NAME (rebuilt)" --notes-file .github/release-notes.md
